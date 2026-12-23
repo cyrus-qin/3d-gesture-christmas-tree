@@ -426,23 +426,19 @@
       cursor: wait;
     }
 
-    /* PiP Camera Preview */
-    .pip-camera {
-      position: fixed;
-      right: max(18px, env(safe-area-inset-right));
-      bottom: max(88px, calc(env(safe-area-inset-bottom) + 76px));
-      z-index: 12;
-      width: 212px;
-      border-radius: 16px;
-      overflow: hidden;
-      background: rgba(7, 14, 30, 0.88);
-      border: 1px solid var(--glass-border);
-      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
-      backdrop-filter: blur(12px);
-      display: none;
-    }
-
+    /* PiP Camera Preview — kept mounted at 1x1 invisible so browsers keep decoding webcam frames for hand tracking */
+    .pip-camera,
     .pip-camera.visible {
+      position: fixed;
+      right: 0;
+      bottom: 0;
+      z-index: -1;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+      pointer-events: none;
+      overflow: hidden;
+      border: none;
       display: block;
     }
 
@@ -609,10 +605,6 @@
         padding: 9px 18px;
         letter-spacing: 1.2px;
         bottom: max(36px, calc(env(safe-area-inset-bottom) + 28px));
-      }
-      .pip-camera {
-        width: 148px;
-        bottom: max(126px, calc(env(safe-area-inset-bottom) + 116px));
       }
       #focus-caption {
         bottom: max(134px, calc(env(safe-area-inset-bottom) + 124px));
@@ -1182,6 +1174,46 @@
         ambienceGain = null;
       }
 
+      // Delicate crystalline music-box / celesta note synthesizer
+      function playMusicBoxNote(midi, startTime, dur = 1.65, vol = 0.042) {
+        if (!ctx || muted) return;
+        const freq = 440 * Math.pow(2, (midi - 69) / 12);
+        // Pure bell fundamental + glassy 2nd & subtle 3rd overtone
+        const osc1 = ctx.createOscillator();
+        const osc2 = ctx.createOscillator();
+        osc1.type = 'sine';
+        osc2.type = 'triangle';
+        osc1.frequency.setValueAtTime(freq, startTime);
+        osc2.frequency.setValueAtTime(freq * 2.0, startTime);
+
+        const g1 = ctx.createGain();
+        g1.gain.setValueAtTime(0.0001, startTime);
+        g1.gain.linearRampToValueAtTime(vol, startTime + 0.008);
+        g1.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
+
+        const g2 = ctx.createGain();
+        g2.gain.setValueAtTime(0.0001, startTime);
+        g2.gain.linearRampToValueAtTime(vol * 0.24, startTime + 0.005);
+        g2.gain.exponentialRampToValueAtTime(0.0001, startTime + dur * 0.42);
+
+        osc1.connect(g1).connect(masterGain);
+        osc2.connect(g2).connect(masterGain);
+        osc1.start(startTime);
+        osc2.start(startTime);
+        osc1.stop(startTime + dur + 0.04);
+        osc2.stop(startTime + dur * 0.48 + 0.04);
+      }
+
+      // Ascending magical bell chime when clicking the tree-top Bethlehem star
+      function playStarChime() {
+        if (muted) return;
+        const c = unlock();
+        if (!c) return;
+        const now = c.currentTime;
+        const notes = [72, 76, 79, 84, 88, 91];
+        notes.forEach((m, i) => playMusicBoxNote(m, now + i * 0.065, 1.8, 0.055));
+      }
+
       function setMuted(nextMuted) {
         muted = !!nextMuted;
         if (masterGain && ctx) {
@@ -1208,6 +1240,7 @@
         playDiveWhoosh,
         playFireworkLaunch,
         playFireworkBurst,
+        playStarChime,
         startAmbience,
         stopAmbience,
         setMuted,
@@ -2096,7 +2129,7 @@
     ];
 
     buildInstancedLayer({
-      count: 2200,
+      count: 2520,
       geometry: createPineSprigGeometry(),
       material: new THREE.MeshStandardMaterial({
         map: pineSprigTexture,
@@ -2107,6 +2140,29 @@
       }),
       isRadialSprig: true,
       generateItem: (i, count, color) => {
+        if (i >= 2200) {
+          // Lush lower-skirt fill (closes hollow bottom-center arch cleanly without burying gifts)
+          const t = -0.025 + Math.random() * 0.135;
+          const maxR = sculptedTreeRadius(Math.max(0.01, t));
+          const radial = Math.pow(Math.random(), 0.78);
+          const attachR = Math.max(0.06, maxR * radial * 0.90);
+          const angle = Math.random() * Math.PI * 2;
+          const x = Math.cos(angle) * attachR;
+          const z = Math.sin(angle) * attachR;
+          const y = TREE_BASE_Y + t * TREE_HEIGHT;
+          const yaw = Math.atan2(x, z) + (Math.random() - 0.5) * 0.55;
+          const pitch = 0.40 + radial * 0.36 + (Math.random() - 0.5) * 0.12;
+          const roll = (Math.random() - 0.5) * 0.45;
+          color.copy(pineTints[i % pineTints.length]);
+          return {
+            treePos: new THREE.Vector3(x, y, z),
+            scatterPos: randomScatterPos(9.5, 22.5),
+            rot: new THREE.Vector3(pitch, yaw, roll),
+            scale: 0.92 + Math.random() * 0.48,
+            hasColor: true
+          };
+        }
+
         const u = Math.random();
         const t = Math.pow(u, 0.76) * 0.96 + 0.015;
         const maxR = sculptedTreeRadius(t);
@@ -2490,8 +2546,47 @@
     );
     crossFlare.scale.set(4.8, 4.8, 1);
 
-    starGroup.add(primaryStar, crossStar, secondaryStar, starCore, crossFlare);
+    const starHitTarget = new THREE.Mesh(
+      new THREE.SphereGeometry(1.75, 12, 12),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+    );
+    starGroup.add(starHitTarget, primaryStar, crossStar, secondaryStar, starCore, crossFlare);
     worldGroup.add(starGroup);
+
+    // 3 Curated Tree Lighting Themes (cycled by clicking the Bethlehem tree-top star)
+    const TREE_THEMES = [
+      {
+        name: '香槟金',
+        key: new THREE.Color('#ffdca0'),
+        inner: new THREE.Color('#ffb85c'),
+        sparkle: new THREE.Color('#ffe08a'),
+        starColor: new THREE.Color('#ffe699'),
+        starEmissive: new THREE.Color('#ffb703'),
+        flare: new THREE.Color('#ffe8b0'),
+        lakeGold: new THREE.Color('#d9a04a')
+      },
+      {
+        name: '极光冰蓝',
+        key: new THREE.Color('#a8e8ff'),
+        inner: new THREE.Color('#5eead4'),
+        sparkle: new THREE.Color('#93c5fd'),
+        starColor: new THREE.Color('#d8f3ff'),
+        starEmissive: new THREE.Color('#38bdf8'),
+        flare: new THREE.Color('#bae6fd'),
+        lakeGold: new THREE.Color('#38bdf8')
+      },
+      {
+        name: '暖红圣诞',
+        key: new THREE.Color('#ffc2a8'),
+        inner: new THREE.Color('#ff5e5b'),
+        sparkle: new THREE.Color('#ffd166'),
+        starColor: new THREE.Color('#ffe0b5'),
+        starEmissive: new THREE.Color('#f43f5e'),
+        flare: new THREE.Color('#fda4af'),
+        lakeGold: new THREE.Color('#e66858')
+      }
+    ];
+    let currentThemeIdx = 0;
 
     // ==================== 8. Concentric Golden Stardust Base Ring ====================
     const BASE_RING_COUNT = 1400;
@@ -3951,6 +4046,17 @@
 
       raycaster.setFromCamera(pointer, camera);
 
+      // 1) Click tree-top Bethlehem star -> cycle lighting theme + celebratory firework salvo!
+      const starHits = raycaster.intersectObject(starHitTarget, false);
+      if (starHits.length > 0) {
+        currentThemeIdx = (currentThemeIdx + 1) % TREE_THEMES.length;
+        SoundEngine.unlock();
+        SoundEngine.playStarChime();
+        fireworks.launchCelebrationSalvo();
+        return;
+      }
+
+      // 2) Click showcase ornaments / postcards / snow globe / hero gift
       const hits = raycaster.intersectObjects(showcaseItems, true);
       if (hits.length > 0 && typeof hits[0].object.userData.itemIndex === 'number') {
         const hitIndex = hits[0].object.userData.itemIndex;
@@ -3959,8 +4065,23 @@
         } else {
           focusItem(hitIndex);
         }
-      } else if (state.mode === MODE.FOCUS) {
+        return;
+      }
+
+      if (state.mode === MODE.FOCUS) {
         exitFocus();
+        return;
+      }
+
+      // 3) Tap night sky anywhere above the horizon -> launch a firework right where you tapped (every 4th tap = Heart!)
+      const camDir = new THREE.Vector3();
+      camera.getWorldDirection(camDir);
+      const skyPlanePoint = camera.position.clone().addScaledVector(camDir, 62);
+      const skyPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(camDir.clone().negate(), skyPlanePoint);
+      const skyHit = new THREE.Vector3();
+      if (raycaster.ray.intersectPlane(skyPlane, skyHit) && skyHit.y > 1.5) {
+        SoundEngine.unlock();
+        fireworks.launchAtWorldPoint(skyHit);
       }
     });
 
@@ -6132,9 +6253,11 @@
         willow: { primary: new THREE.Color('#ffeaad'), secondary: new THREE.Color('#ff9d3b'), drag: 0.958, grav: 6.4, life: 2.95, crackle: false, speed: 15.5 },
         chrysanthemum: { primary: new THREE.Color('#ffe0a2'), secondary: new THREE.Color('#ff7b61'), drag: 0.964, grav: 4.8, life: 2.45, crackle: false, speed: 19.0 },
         doubleRing: { primary: new THREE.Color('#7ff6ff'), secondary: new THREE.Color('#ffdf8a'), drag: 0.964, grav: 4.4, life: 2.55, crackle: false, speed: 18.5 },
-        brocade: { primary: new THREE.Color('#fff4d4'), secondary: new THREE.Color('#e8b85c'), drag: 0.960, grav: 5.5, life: 2.75, crackle: true, speed: 17.8 }
+        brocade: { primary: new THREE.Color('#fff4d4'), secondary: new THREE.Color('#e8b85c'), drag: 0.960, grav: 5.5, life: 2.75, crackle: true, speed: 17.8 },
+        heart: { primary: new THREE.Color('#ff94ba'), secondary: new THREE.Color('#ffe29c'), drag: 0.962, grav: 2.4, life: 2.85, crackle: false, speed: 15.5 }
       };
       const TYPE_KEYS = ['willow', 'chrysanthemum', 'doubleRing', 'brocade'];
+      let skyTapCount = 0;
 
       const shells = Array.from({ length: MAX_SHELLS }, (_, slot) => ({
         slot,
@@ -6216,6 +6339,12 @@
         SoundEngine.playFireworkBurst(s.distanceFactor, pal.crackle);
 
         const isRing = s.type === 'doubleRing';
+        const isHeart = s.type === 'heart';
+        // Face heart firework squarely toward the current camera
+        const heartFaceAngle = Math.atan2(camera.position.x - s.burstPos.x, camera.position.z - s.burstPos.z);
+        const hCos = Math.cos(heartFaceAngle);
+        const hSin = Math.sin(heartFaceAngle);
+
         for (let i = 0; i < SPARKS_PER_SHELL; i++) {
           const p = s.sparks[i];
           p.x = s.burstPos.x;
@@ -6229,9 +6358,33 @@
           p.age = 0;
           p.life = pal.life * (0.78 + Math.random() * 0.34);
           p.twinkleSeed = Math.random() * Math.PI * 2;
-          p.size = s.type === 'willow' ? 1.55 + Math.random() * 0.65 : 1.75 + Math.random() * 0.8;
+          p.size = s.type === 'willow' ? 1.55 + Math.random() * 0.65 : (isHeart ? 1.9 + Math.random() * 0.6 : 1.75 + Math.random() * 0.8);
 
-          if (isRing && i < 88) {
+          if (isHeart) {
+            if (i < 116) {
+              const a = (i / 116) * Math.PI * 2;
+              const hx = 16 * Math.pow(Math.sin(a), 3);
+              const hy = 13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a);
+              const hScale = 0.82 + (Math.random() - 0.5) * 0.08;
+              const lx = hx * hScale;
+              const ly = hy * hScale + 1.2;
+              const lz = (Math.random() - 0.5) * 1.1;
+              p.vx = lx * hCos + lz * hSin;
+              p.vy = ly;
+              p.vz = -lx * hSin + lz * hCos;
+              p.color.copy(i % 4 === 0 ? pal.secondary : pal.primary);
+            } else {
+              // Delicate golden heart center sparkles
+              const theta = Math.random() * Math.PI * 2;
+              const cosPhi = Math.random() * 2 - 1;
+              const sinPhi = Math.sqrt(Math.max(0, 1 - cosPhi * cosPhi));
+              const sp = 3.2 + Math.random() * 4.5;
+              p.vx = sinPhi * Math.cos(theta) * sp;
+              p.vy = cosPhi * sp + 1.0;
+              p.vz = sinPhi * Math.sin(theta) * sp;
+              p.color.copy(pal.secondary);
+            }
+          } else if (isRing && i < 88) {
             const a = (i / 88) * Math.PI * 2;
             const speed = pal.speed * (0.94 + Math.random() * 0.14);
             p.vx = Math.cos(a) * speed;
@@ -6249,6 +6402,40 @@
             p.color.copy(isRing ? pal.secondary : (Math.random() > 0.38 ? pal.primary : pal.secondary));
           }
         }
+      }
+
+      function launchAtWorldPoint(targetPos, forceHeart = false) {
+        const s = shells.find((sh) => sh.state === 'idle') || shells[0];
+        skyTapCount++;
+        const pickHeart = forceHeart || (skyTapCount % 4 === 0) || Math.random() < 0.22;
+        s.state = 'rising';
+        s.type = pickHeart ? 'heart' : TYPE_KEYS[Math.floor(Math.random() * TYPE_KEYS.length)];
+        const pal = SHELL_PALETTES[s.type];
+        s.primary.copy(pal.primary);
+        s.secondary.copy(pal.secondary);
+        s.rocketPos.set(targetPos.x, -4.5, targetPos.z);
+        for (let k = 0; k < 12; k++) s.rocketTrail[k].copy(s.rocketPos);
+        const targetY = THREE.MathUtils.clamp(targetPos.y, 8.0, 26.0);
+        const flightTime = 0.72;
+        const grav = 14.0;
+        const vy = (targetY - s.rocketPos.y + 0.5 * grav * flightTime * flightTime) / flightTime;
+        s.rocketVel.set(0, vy, 0);
+        s.burstTargetY = targetY;
+        s.distanceFactor = 0.95;
+        SoundEngine.playFireworkLaunch(0.95);
+      }
+
+      function launchCelebrationSalvo() {
+        launchShell(-1);
+        setTimeout(() => launchShell(1), 220);
+        setTimeout(() => {
+          const camDir = new THREE.Vector3();
+          camera.getWorldDirection(camDir);
+          const heartSpot = camera.position.clone().addScaledVector(camDir, 56);
+          heartSpot.y = Math.max(15.5, heartSpot.y + 6.5);
+          launchAtWorldPoint(heartSpot, true);
+        }, 480);
+        setTimeout(() => launchShell(0), 760);
       }
 
       function launchSalvo(count = 2) {
@@ -6416,7 +6603,7 @@
         pointMat.uniforms.uPixelRatio.value = dpr;
       }
 
-      return { update, launchSalvo, setPixelRatio };
+      return { update, launchSalvo, launchAtWorldPoint, launchCelebrationSalvo, setPixelRatio };
     })();
 
     // ==================== Animation Loop ====================
@@ -6474,6 +6661,17 @@
         renderer.render(introScene, introCamera);
         return;
       }
+
+      // Smoothly lerp tree lighting theme when cycling via the Bethlehem tree-top star
+      const activeTheme = TREE_THEMES[currentThemeIdx];
+      const themeLerp = 1 - Math.exp(-3.2 * dt);
+      champagneKeyLight.color.lerp(activeTheme.key, themeLerp);
+      innerTreeGlowLight.color.lerp(activeTheme.inner, themeLerp);
+      orbitingSparkleLight.color.lerp(activeTheme.sparkle, themeLerp);
+      starGoldMat.color.lerp(activeTheme.starColor, themeLerp);
+      starGoldMat.emissive.lerp(activeTheme.starEmissive, themeLerp);
+      crossFlare.material.color.lerp(activeTheme.flare, themeLerp);
+      iceFloorMat.uniforms.uGoldLight.value.lerp(activeTheme.lakeGold, themeLerp);
 
       orbitingSparkleLight.position.set(
         Math.cos(elapsed * 0.65) * 9.5,
